@@ -1,6 +1,6 @@
 # How-To: Deploy an Ubuntu + Apache2 Web Server to AWS, Azure, and GCP with Terraform
 
-A complete, step-by-step walkthrough of this project — from a blank machine to three running web servers, one on each major cloud, all managed from a single Terraform configuration and published to GitHub.
+A complete, step-by-step walkthrough of this project — from a blank machine and **no cloud accounts at all** to three running web servers, one on each major cloud, all managed from a single Terraform configuration and published to GitHub.
 
 ---
 
@@ -9,22 +9,23 @@ A complete, step-by-step walkthrough of this project — from a blank machine to
 1. [What This Project Builds](#1-what-this-project-builds)
 2. [How the Code Is Organized](#2-how-the-code-is-organized)
 3. [Prerequisites](#3-prerequisites)
-4. [Step 1 — Install Terraform](#4-step-1--install-terraform)
-5. [Step 2 — Set Up Cloud Credentials](#5-step-2--set-up-cloud-credentials)
-6. [Step 3 — Create an SSH Key](#6-step-3--create-an-ssh-key)
-7. [Step 4 — Configure the Project](#7-step-4--configure-the-project)
-8. [Step 5 — Initialize Terraform](#8-step-5--initialize-terraform)
-9. [Step 6 — Plan and Review](#9-step-6--plan-and-review)
-10. [Step 7 — Deploy](#10-step-7--deploy)
-11. [Step 8 — Verify the Servers](#11-step-8--verify-the-servers)
-12. [Step 9 — Push the Project to GitHub](#12-step-9--push-the-project-to-github)
-13. [Step 10 — CI with GitHub Actions](#13-step-10--ci-with-github-actions)
-14. [Step 11 — Tear Everything Down](#14-step-11--tear-everything-down)
-15. [Understanding the Resources, Cloud by Cloud](#15-understanding-the-resources-cloud-by-cloud)
-16. [Troubleshooting](#16-troubleshooting)
-17. [Cost Notes](#17-cost-notes)
-18. [Security Checklist](#18-security-checklist)
-19. [Next Steps and Improvements](#19-next-steps-and-improvements)
+4. [Step 1 — Create Your Cloud Accounts](#4-step-1--create-your-cloud-accounts)
+5. [Step 2 — Install Terraform](#5-step-2--install-terraform)
+6. [Step 3 — Set Up Cloud Credentials](#6-step-3--set-up-cloud-credentials)
+7. [Step 4 — Create an SSH Key](#7-step-4--create-an-ssh-key)
+8. [Step 5 — Configure the Project](#8-step-5--configure-the-project)
+9. [Step 6 — Initialize Terraform](#9-step-6--initialize-terraform)
+10. [Step 7 — Plan and Review](#10-step-7--plan-and-review)
+11. [Step 8 — Deploy](#11-step-8--deploy)
+12. [Step 9 — Verify the Servers](#12-step-9--verify-the-servers)
+13. [Step 10 — Push the Project to GitHub](#13-step-10--push-the-project-to-github)
+14. [Step 11 — CI with GitHub Actions](#14-step-11--ci-with-github-actions)
+15. [Step 12 — Tear Everything Down](#15-step-12--tear-everything-down)
+16. [Understanding the Resources, Cloud by Cloud](#16-understanding-the-resources-cloud-by-cloud)
+17. [Troubleshooting](#17-troubleshooting)
+18. [Cost Notes](#18-cost-notes)
+19. [Security Checklist](#19-security-checklist)
+20. [Next Steps and Improvements](#20-next-steps-and-improvements)
 
 ---
 
@@ -89,18 +90,155 @@ Key design choices worth knowing:
 You need, in total:
 
 - A machine with a terminal (Linux, macOS, or Windows with WSL/PowerShell)
-- **Terraform >= 1.5** (installed in Step 1)
-- An **AWS account** with an IAM user or role that can create EC2/VPC resources, plus an **existing EC2 key pair** in your chosen region
-- An **Azure subscription** and the **Azure CLI** (`az`)
-- A **GCP project** with billing enabled, the **Compute Engine API** turned on, and the **gcloud CLI**
-- An **SSH key pair** on your machine (created in Step 3 if you don't have one)
-- **Git** and a **GitHub account** (for Steps 9–10)
+- An **email address** you control (ideally one per cloud provider — see Step 1)
+- A **credit or debit card** — all three clouds require one at signup, even for free tiers
+- A **phone number** capable of receiving SMS or voice calls (identity verification)
+- **Terraform >= 1.5** (installed in Step 2)
+- **Git** and a **GitHub account** (for Steps 10–11)
 
-You do *not* have to deploy to all three clouds — see [Deploying only one cloud](#deploying-only-one-cloud) in Step 7.
+Accounts, credentials, and SSH keys are all created in Steps 1–4. You do *not* have to deploy to all three clouds — see [Deploying only one cloud](#deploying-only-one-cloud) in Step 5.
 
 ---
 
-## 4. Step 1 — Install Terraform
+## 4. Step 1 — Create Your Cloud Accounts
+
+If you already have accounts on all three clouds, skim this step to confirm the post-signup setup (IAM user on AWS, subscription on Azure, project + billing + API on GCP) and move on. Otherwise, work through each provider below. Signup on each takes roughly 10–15 minutes.
+
+> **Before you start, three universal rules:**
+> 1. **A card is required everywhere, but nothing in this project charges beyond pennies if you destroy resources when done.** All three clouds place a small temporary authorization hold ($1 or so) to verify the card; it disappears in a few days.
+> 2. **Use a strong, unique password and enable multi-factor authentication (MFA) immediately** on every account. Cloud accounts with a payment method attached are prime targets for cryptomining hijacks.
+> 3. **Never do daily work as the account owner/root identity.** Each section below creates a limited working identity for Terraform.
+
+### 4.1 AWS Account
+
+**A. Sign up**
+
+1. Go to **https://aws.amazon.com** and click **Create an AWS Account**.
+2. Enter your **email address** and choose an **AWS account name** (e.g. `yourname-lab`). Click **Verify email address** — AWS sends a code; enter it.
+3. Create the **root user password**. The "root user" is the account owner identity — you'll lock it away shortly.
+4. Choose account type: **Personal** (unless this is for a company).
+5. Enter your **contact information** (name, address, phone).
+6. Enter your **credit/debit card**. AWS places a ~$1 temporary hold to verify it.
+7. **Phone verification:** enter your number, receive an SMS or voice call, type the code shown.
+8. Choose a **Support plan**: select **Basic support – Free**.
+9. Click **Complete sign up**. Activation is usually instant but can take a few minutes; you'll get a confirmation email.
+
+**B. Secure the root user (do this first, before anything else)**
+
+1. Sign in to **https://console.aws.amazon.com** as the root user.
+2. Click your account name (top right) → **Security credentials**.
+3. Under **Multi-factor authentication (MFA)**, click **Assign MFA device** → choose **Authenticator app** → scan the QR code with Google Authenticator, Authy, 1Password, etc. → enter two consecutive codes.
+4. **Never create access keys for the root user.**
+
+**C. Create an IAM user for Terraform**
+
+Terraform should authenticate as a limited IAM user, not root:
+
+1. In the console search bar, type **IAM** and open it.
+2. **Users → Create user**. Name it `terraform` (or your name).
+3. Skip console access (this user only needs programmatic access), or enable it if you also want to log in as this user — your choice.
+4. **Set permissions → Attach policies directly** → check **AdministratorAccess** (fine for a personal lab; in a company, scope this down to EC2/VPC permissions).
+5. **Create user**.
+6. Open the new user → **Security credentials** tab → **Create access key** → use case: **Command Line Interface (CLI)** → acknowledge → **Create access key**.
+7. **Copy the Access key ID and Secret access key now** (or download the .csv). The secret is shown exactly once. Store both in a password manager — these are the values `aws configure` asks for in Step 3.
+
+**D. Free tier notes**
+
+New AWS accounts get 12 months of free tier, which includes 750 hours/month of `t3.micro` (or `t2.micro` in some regions) — enough to run this project's instance continuously for free. Check current terms at https://aws.amazon.com/free.
+
+### 4.2 Azure Account
+
+**A. Get a Microsoft account (if you don't have one)**
+
+Azure sign-in uses a Microsoft account (outlook.com, hotmail.com, or any email registered with Microsoft). If needed, create one at **https://account.microsoft.com** → **Create a Microsoft account**.
+
+**B. Sign up for Azure**
+
+1. Go to **https://azure.microsoft.com/free** and click **Start free** (or **Try Azure for free**).
+2. Sign in with your Microsoft account.
+3. Fill in your **profile**: country/region, first/last name, email, phone.
+4. **Identity verification by phone:** receive a code via SMS or call, enter it.
+5. **Identity verification by card:** enter your credit/debit card. A small temporary hold verifies it.
+6. Accept the **customer agreement** and click **Sign up**.
+
+The free account currently includes **$200 of credit for the first 30 days** plus 12 months of selected free services (including 750 hrs/month of B1s Linux VMs — exactly what this project uses). After the $200/30 days, nothing is charged unless you explicitly **upgrade to pay-as-you-go** — Azure asks before billing you. Check current terms at https://azure.microsoft.com/free.
+
+**C. Confirm your subscription**
+
+Azure organizes everything under a **subscription** — the billing container Terraform deploys into. Signup creates one automatically (named "Azure subscription 1" or "Free Trial").
+
+1. Go to **https://portal.azure.com**.
+2. Search **Subscriptions** in the top bar and open it.
+3. You should see your subscription listed with a **Subscription ID** (a GUID). This is the value `azure_subscription_id` in `terraform.tfvars`. You'll also fetch it by CLI in Step 3.
+
+**D. Enable MFA**
+
+1. Go to **https://account.microsoft.com/security** (personal Microsoft account) → **Advanced security options** → turn on **Two-step verification**, and add an authenticator app.
+
+**E. (Optional, for CI later) Service principal**
+
+Interactive `az login` is enough for Steps 3–9. If you later enable the CI plan job (Step 11), you'll create a service principal — a non-interactive identity — with:
+
+```bash
+az ad sp create-for-rbac --name terraform-ci --role Contributor \
+  --scopes /subscriptions/<YOUR_SUBSCRIPTION_ID>
+```
+
+Save the returned `appId` (client ID), `password` (client secret), and `tenant` — they map to the `ARM_*` GitHub secrets.
+
+### 4.3 GCP Account
+
+**A. Get a Google account (if you don't have one)**
+
+Any Gmail or Google Workspace account works. Create one at **https://accounts.google.com/signup** if needed.
+
+**B. Sign up for Google Cloud**
+
+1. Go to **https://cloud.google.com/free** and click **Get started for free**.
+2. Sign in with your Google account.
+3. Choose your **country**, agree to the terms.
+4. **Verify your identity and payment:** account type **Individual**, enter your name, address, and **credit/debit card**. Google places a small temporary hold.
+5. Click **Start my free trial**.
+
+New accounts get **$300 of credit valid for 90 days**, and separately an **Always Free tier** that includes one `e2-micro` instance per month in `us-central1`, `us-west1`, or `us-east1` — this project's GCP instance qualifies if you keep the default region. The free trial does **not** auto-charge when credits run out; you must explicitly activate full billing. Check current terms at https://cloud.google.com/free.
+
+**C. Create a project**
+
+GCP organizes everything into **projects** (the rough equivalent of an Azure subscription). Signup creates a default "My First Project," but a dedicated one is cleaner:
+
+1. In **https://console.cloud.google.com**, click the project dropdown (top bar) → **New Project**.
+2. Name it (e.g. `multicloud-lab`). Google generates a **Project ID** like `multicloud-lab-448210` — you can edit it *only at creation time*. **Write down the Project ID** (not the name): it's the `gcp_project_id` value in `terraform.tfvars`.
+3. Click **Create**, then select the new project in the dropdown.
+
+**D. Confirm billing is linked**
+
+1. Navigation menu (☰) → **Billing**.
+2. If the project shows "This project has no billing account," click **Link a billing account** and select the one created at signup. Terraform cannot create Compute resources in an unbilled project.
+
+**E. Enable the Compute Engine API**
+
+Every GCP API is off by default per project:
+
+1. Navigation menu → **APIs & Services → Library**.
+2. Search **Compute Engine API** → open it → **Enable**. (Or wait for Step 3 and run `gcloud services enable compute.googleapis.com`.)
+
+**F. Enable MFA**
+
+Go to **https://myaccount.google.com/security** → **2-Step Verification** → turn on and add an authenticator app or security key.
+
+### 4.4 Account-creation checklist
+
+Before moving to Step 2, confirm:
+
+- [ ] AWS: account active, root MFA on, IAM user `terraform` created, **access key ID + secret saved**
+- [ ] AWS: you know which **region** you'll use (default in this project: `us-east-1`)
+- [ ] Azure: subscription visible in the portal, **Subscription ID noted**, MFA on
+- [ ] GCP: project created, **Project ID noted**, billing linked, **Compute Engine API enabled**, 2-Step Verification on
+- [ ] All secrets stored in a password manager, none in plain-text files or the project folder
+
+---
+
+## 5. Step 2 — Install Terraform
 
 **macOS (Homebrew):**
 
@@ -128,17 +266,17 @@ terraform -version
 
 ---
 
-## 5. Step 2 — Set Up Cloud Credentials
+## 6. Step 3 — Set Up Cloud Credentials
 
-Terraform authenticates to each cloud the same way that cloud's own CLI does. Configure whichever clouds you plan to deploy to.
+Terraform authenticates to each cloud the same way that cloud's own CLI does. Configure whichever clouds you plan to deploy to, using the identities created in Step 1.
 
-### 5.1 AWS
+### 6.1 AWS
 
-Install the AWS CLI, then:
+Install the AWS CLI, then configure it with the **IAM user's access key** from Step 1 (never the root user's):
 
 ```bash
 aws configure
-# AWS Access Key ID:     <from IAM → Users → Security credentials>
+# AWS Access Key ID:     <IAM user access key from Step 1C>
 # AWS Secret Access Key: <shown once at key creation>
 # Default region name:   us-east-1
 # Default output format: json
@@ -148,6 +286,7 @@ Verify:
 
 ```bash
 aws sts get-caller-identity
+# the "Arn" should end in :user/terraform — not :root
 ```
 
 You also need an **EC2 key pair** in the region you'll deploy to. If you don't have one:
@@ -160,7 +299,7 @@ chmod 400 my-terraform-key.pem
 
 Keep the `.pem` file safe — it's the private key for SSH-ing into the AWS server, and AWS never shows it again. Note the key *name* (`my-terraform-key`); you'll put it in `terraform.tfvars`.
 
-### 5.2 Azure
+### 6.2 Azure
 
 Install the Azure CLI, then:
 
@@ -168,7 +307,7 @@ Install the Azure CLI, then:
 az login
 ```
 
-A browser window opens; sign in. Then find your subscription ID:
+A browser window opens; sign in with the Microsoft account from Step 1. Then find your subscription ID:
 
 ```bash
 az account show --query id -o tsv
@@ -176,7 +315,7 @@ az account show --query id -o tsv
 
 Copy that GUID — it goes into `terraform.tfvars` as `azure_subscription_id`.
 
-### 5.3 GCP
+### 6.3 GCP
 
 Install the gcloud CLI, then:
 
@@ -185,19 +324,19 @@ gcloud auth application-default login
 gcloud config set project YOUR_PROJECT_ID
 ```
 
-Enable the Compute Engine API (one-time per project):
+If you didn't enable the Compute Engine API in the console (Step 1E), do it now:
 
 ```bash
 gcloud services enable compute.googleapis.com
 ```
 
-Your project ID (not the project *name* — the ID, e.g. `my-project-123456`) goes into `terraform.tfvars` as `gcp_project_id`.
+Your project ID (not the project *name* — the ID, e.g. `multicloud-lab-448210`) goes into `terraform.tfvars` as `gcp_project_id`.
 
-> **Note on the full apply:** because all three providers are declared in one configuration, `terraform plan`/`apply` without targets needs valid credentials for **all three** clouds. If you only want one cloud, use `-target` (Step 7) or delete the other clouds' `.tf` files and their provider/variable blocks.
+> **Note on the full apply:** because all three providers are declared in one configuration, `terraform plan`/`apply` without targets needs valid credentials for **all three** clouds. If you only want one cloud, use `-target` (Step 5) or delete the other clouds' `.tf` files and their provider/variable blocks.
 
 ---
 
-## 6. Step 3 — Create an SSH Key
+## 7. Step 4 — Create an SSH Key
 
 The Azure and GCP VMs receive your SSH *public* key at creation time (AWS uses the EC2 key pair instead). If you don't already have one at `~/.ssh/id_rsa.pub`:
 
@@ -216,7 +355,7 @@ If your key lives somewhere else (or you use ed25519 — note Azure's `azurerm_l
 
 ---
 
-## 7. Step 4 — Configure the Project
+## 8. Step 5 — Configure the Project
 
 Clone or unzip the project, then create your variables file from the template:
 
@@ -234,7 +373,7 @@ ssh_public_key_path = "~/.ssh/id_rsa.pub"
 
 # AWS
 aws_region        = "us-east-1"
-aws_key_name      = "my-terraform-key"    # ← the EC2 key pair NAME from Step 2
+aws_key_name      = "my-terraform-key"    # ← the EC2 key pair NAME from Step 3
 aws_instance_type = "t3.micro"
 
 # Azure
@@ -244,7 +383,7 @@ azure_vm_size         = "Standard_B1s"
 azure_admin_username  = "azureuser"
 
 # GCP
-gcp_project_id   = "my-project-123456"    # ← project ID, not name
+gcp_project_id   = "multicloud-lab-448210"  # ← project ID, not name
 gcp_region       = "us-central1"
 gcp_zone         = "us-central1-a"
 gcp_machine_type = "e2-micro"
@@ -273,7 +412,7 @@ Even with `-target`, Terraform initializes all three providers, so the other clo
 
 ---
 
-## 8. Step 5 — Initialize Terraform
+## 9. Step 6 — Initialize Terraform
 
 From the project directory:
 
@@ -296,7 +435,7 @@ terraform validate           # checks syntax and internal consistency
 
 ---
 
-## 9. Step 6 — Plan and Review
+## 10. Step 7 — Plan and Review
 
 ```bash
 terraform plan
@@ -317,7 +456,7 @@ terraform apply tfplan
 
 ---
 
-## 10. Step 7 — Deploy
+## 11. Step 8 — Deploy
 
 ```bash
 terraform apply
@@ -349,7 +488,7 @@ Terraform also writes `terraform.tfstate` — its record of everything it create
 
 ---
 
-## 11. Step 8 — Verify the Servers
+## 12. Step 9 — Verify the Servers
 
 ### In a browser
 
@@ -387,20 +526,20 @@ To inspect the startup script's logs if something looks off: `sudo cat /var/log/
 
 ---
 
-## 12. Step 9 — Push the Project to GitHub
+## 13. Step 10 — Push the Project to GitHub
 
-### 12.1 Create the GitHub repository
+### 13.1 Create the GitHub repository
 
 On github.com: **New repository** → name it (e.g. `multicloud-terraform`) → leave it **empty** (no README, no .gitignore — the project already has both) → Create.
 
-### 12.2 Initialize, commit, push
+### 13.2 Initialize, commit, push
 
 From inside the project folder (the one containing `main.tf`):
 
 ```bash
 git init
 git add .
-git status            # sanity check — see 12.3 before committing!
+git status            # sanity check — see 13.3 before committing!
 git commit -m "Initial commit: multi-cloud Terraform (AWS, Azure, GCP)"
 git branch -M main
 git remote add origin git@github.com:YOUR_USERNAME/multicloud-terraform.git
@@ -409,7 +548,7 @@ git push -u origin main
 
 Order matters: **commit before `git branch -M main` and before pushing.** If you push before any commit exists you'll get `error: src refspec main does not match any` — the branch doesn't exist until the first commit creates it.
 
-### 12.3 Pre-commit sanity check
+### 13.3 Pre-commit sanity check
 
 Before that first commit, confirm `git status` does **not** list any of:
 
@@ -420,7 +559,7 @@ Before that first commit, confirm `git status` does **not** list any of:
 
 The `.gitignore` handles all of these, but verify — state and tfvars can contain secrets, and anything pushed to a public repo should be treated as leaked.
 
-### 12.4 SSH vs HTTPS remotes
+### 13.4 SSH vs HTTPS remotes
 
 The `git@github.com:...` form requires an SSH key added to your GitHub account (**Settings → SSH and GPG keys → New SSH key**, paste the contents of `~/.ssh/id_rsa.pub`). If you get `Permission denied (publickey)`, either add the key or switch to HTTPS:
 
@@ -432,7 +571,7 @@ HTTPS pushes authenticate with your GitHub username plus a **personal access tok
 
 ---
 
-## 13. Step 10 — CI with GitHub Actions
+## 14. Step 11 — CI with GitHub Actions
 
 The workflow at `.github/workflows/terraform.yml` runs automatically on every push and pull request to `main`. It performs two jobs on GitHub's runners:
 
@@ -449,23 +588,23 @@ The workflow contains a commented-out `plan` job that runs a real `terraform pla
 2. Add: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`, and `GOOGLE_CREDENTIALS` (the JSON of a GCP service-account key)
 3. Uncomment the `plan` job in `terraform.yml`, commit, push
 
-The Azure secrets correspond to a **service principal** (`az ad sp create-for-rbac`), which is how CI authenticates non-interactively. A plan job also requires shared state — see the remote-backend note in [Next Steps](#19-next-steps-and-improvements).
+The Azure secrets correspond to the **service principal** from Step 1 (4.2E), which is how CI authenticates non-interactively. A plan job also requires shared state — see the remote-backend note in [Next Steps](#20-next-steps-and-improvements).
 
 ---
 
-## 14. Step 11 — Tear Everything Down
+## 15. Step 12 — Tear Everything Down
 
-Cloud resources cost money while they exist (see [Cost Notes](#17-cost-notes)). When you're done:
+Cloud resources cost money while they exist (see [Cost Notes](#18-cost-notes)). When you're done:
 
 ```bash
 terraform destroy
 ```
 
-Review the destroy plan, type `yes`, and Terraform deletes everything it created in reverse dependency order — all three clouds, ~24 resources. Verify afterwards in each console (EC2 dashboard, Azure resource groups, GCP Compute Engine) that nothing lingers. To destroy a single cloud, use the same `-target` flags as in Step 7 with `terraform destroy`.
+Review the destroy plan, type `yes`, and Terraform deletes everything it created in reverse dependency order — all three clouds, ~24 resources. Verify afterwards in each console (EC2 dashboard, Azure resource groups, GCP Compute Engine) that nothing lingers. To destroy a single cloud, use the same `-target` flags as in Step 5 with `terraform destroy`.
 
 ---
 
-## 15. Understanding the Resources, Cloud by Cloud
+## 16. Understanding the Resources, Cloud by Cloud
 
 The nine steps map to different resource types — and a few concepts simply don't exist on some clouds:
 
@@ -485,17 +624,23 @@ Other differences to be aware of: Azure requires everything to live inside a **r
 
 ---
 
-## 16. Troubleshooting
+## 17. Troubleshooting
 
 **`Error: No valid credential sources found` (AWS)** — run `aws configure`, or export `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. Confirm with `aws sts get-caller-identity`.
 
+**AWS signup stuck at "Your account is being activated"** — activation occasionally takes up to 24 hours, especially if card or phone verification needed manual review. Check your email for requests from AWS.
+
 **`Error: building account: could not acquire access token` (Azure)** — run `az login` again (tokens expire), and confirm `azure_subscription_id` in tfvars matches `az account show --query id -o tsv`.
+
+**Azure: "No subscriptions found" after login** — the Microsoft account you logged in with isn't the one that signed up for Azure, or signup didn't complete. Check https://portal.azure.com → Subscriptions with the right account.
 
 **`Error: googleapi: Error 403: Compute Engine API has not been used` (GCP)** — enable it: `gcloud services enable compute.googleapis.com`, wait a minute, retry.
 
-**`googleapi: Error 403 ... billing`** — the GCP project has no billing account linked. Link one in the console under Billing.
+**`googleapi: Error 403 ... billing`** — the GCP project has no billing account linked. Link one in the console under Billing (see Step 1, 4.3D).
 
 **`InvalidKeyPair.NotFound` (AWS)** — the `aws_key_name` in tfvars doesn't exist **in that region**. Key pairs are regional; create one in `us-east-1` (or your chosen region) and use its exact name.
+
+**AWS `VcpuLimitExceeded` or Azure quota errors on brand-new accounts** — very new accounts sometimes have low default quotas. Request an increase (AWS: Service Quotas console; Azure: Subscription → Usage + quotas) or try a different region.
 
 **`src refspec main does not match any` (git)** — you tried to push before making any commit. Run `git add . && git commit -m "..."` first; the branch doesn't exist until the first commit.
 
@@ -511,30 +656,34 @@ Other differences to be aware of: Azure requires everything to live inside a **r
 
 ---
 
-## 17. Cost Notes
+## 18. Cost Notes
 
 The sizes chosen are the smallest sensible options, but **none of this is guaranteed free**:
 
 - **AWS** `t3.micro`: free-tier eligible for new accounts (750 hrs/month for 12 months); otherwise a few dollars/month. The Elastic IP is free **only while attached to a running instance** — AWS charges for idle EIPs.
-- **Azure** `Standard_B1s`: free-tier eligible for new accounts for 12 months; otherwise ~$8–10/month. The Standard-SKU static public IP has a small hourly charge (~$3–4/month).
-- **GCP** `e2-micro`: free-tier eligible in `us-central1`, `us-west1`, or `us-east1` (one instance per account); otherwise ~$6–7/month. A reserved static IP is free while attached, charged while idle.
+- **Azure** `Standard_B1s`: free-tier eligible for new accounts for 12 months (and covered by the $200/30-day credit); otherwise ~$8–10/month. The Standard-SKU static public IP has a small hourly charge (~$3–4/month).
+- **GCP** `e2-micro`: Always Free in `us-central1`, `us-west1`, or `us-east1` (one instance per account), and covered by the $300/90-day trial credit anyway; otherwise ~$6–7/month. A reserved static IP is free while attached, charged while idle.
 
-Rule of thumb: all three combined cost well under $1/day. Still, **run `terraform destroy` when you're done experimenting** — forgotten lab resources are the classic surprise bill.
+Rule of thumb: all three combined cost well under $1/day. Still, **run `terraform destroy` when you're done experimenting** — forgotten lab resources are the classic surprise bill. Setting up billing alerts is worth five minutes: AWS **Budgets**, Azure **Cost Management → Budgets**, GCP **Billing → Budgets & alerts** — set a $5 or $10 threshold with an email alert on each.
 
 ---
 
-## 18. Security Checklist
+## 19. Security Checklist
 
+- [ ] Root/owner accounts protected with **MFA** on all three clouds (Step 1)
+- [ ] Daily work done as an **IAM user / signed-in identity**, never AWS root
+- [ ] Access keys and secrets stored in a **password manager**, never in the repo
 - [ ] `allowed_cidr` set to your IP (`x.x.x.x/32`), not `0.0.0.0/0`, for anything beyond a short-lived lab
 - [ ] `terraform.tfvars` and `*.tfstate` confirmed absent from `git status` before every commit
 - [ ] AWS `.pem` file stored outside the repo with `chmod 400` permissions
 - [ ] Cloud credentials never hard-coded in `.tf` files — always CLI auth, env vars, or CI secrets
 - [ ] CI secrets stored as GitHub **repository secrets**, never in the workflow file itself
+- [ ] Billing alerts configured on all three clouds
 - [ ] Resources destroyed when the lab is finished
 
 ---
 
-## 19. Next Steps and Improvements
+## 20. Next Steps and Improvements
 
 Once the basics work, natural extensions of this project include:
 
