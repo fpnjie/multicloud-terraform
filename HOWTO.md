@@ -473,16 +473,69 @@ curl -s ifconfig.me
 
 ### Deploying only some clouds
 
-You can apply a subset with resource targeting. Terraform pulls in dependencies automatically:
+You do not have to deploy all four platforms at once. There are three ways to run just one (say, only `aws.tf` or only `gcp.tf`), from quickest to cleanest.
+
+#### Option 1 — Resource targeting (no changes to the code)
+
+Tell Terraform to apply only one cloud's instance; it automatically pulls in everything that instance depends on (VPC, subnet, security group, IP, etc.):
 
 ```bash
-terraform apply -target=aws_instance.web -target=aws_eip.web        # AWS only
-terraform apply -target=azurerm_linux_virtual_machine.web           # Azure only
-terraform apply -target=google_compute_instance.web                 # GCP only
-terraform apply -target=oci_core_public_ip.web                      # OCI only (instance + reserved IP)
+# AWS only
+terraform apply -target=aws_instance.web -target=aws_eip.web
+
+# Azure only
+terraform apply -target=azurerm_linux_virtual_machine.web
+
+# GCP only
+terraform apply -target=google_compute_instance.web
+
+# OCI only (targets the reserved IP, which depends on the instance)
+terraform apply -target=oci_core_public_ip.web
 ```
 
-Even with `-target`, Terraform initializes all four providers, so the other clouds' credentials must at least be *present* (they won't create anything). For a permanently smaller setup, delete the unused clouds' `.tf` files, their provider blocks in `main.tf`, and their variables/outputs.
+The same `-target` flags work with `terraform destroy` to tear down just that cloud.
+
+Two caveats:
+
+1. **All four providers still initialize, and all required variables must have values.** Terraform loads the whole configuration even when targeting, so `terraform.tfvars` must contain *something* for the other clouds' required variables (`azure_subscription_id`, the OCI OCIDs, `aws_key_name`, `gcp_project_id`). Placeholder values like `"unused"` are fine — targeted runs never contact those clouds.
+2. Terraform prints a warning that `-target` is intended for exceptional situations. That's fine for a lab; it's a hint that if you *always* deploy clouds separately, Option 3 is the right structure.
+
+#### Option 2 — Disable the files you don't want (quick and dirty)
+
+Terraform only reads files ending in `.tf`, so renaming a file excludes it:
+
+```bash
+mv azure.tf azure.tf.disabled
+mv gcp.tf   gcp.tf.disabled
+mv oci.tf   oci.tf.disabled
+terraform apply        # AWS only
+```
+
+You must *also* comment out or remove the disabled clouds' provider blocks in `main.tf`, their outputs in `outputs.tf`, and their required variables in `variables.tf` — otherwise `terraform validate` fails on dangling references. Restore by renaming back. Workable for a one-off, but it's easy to leave the project in a broken half-state, so prefer Option 1 or 3.
+
+#### Option 3 — One folder per cloud (the proper structure for independent deploys)
+
+If deploying clouds separately is your normal workflow rather than the exception, restructure into per-cloud root modules:
+
+```
+multicloud-terraform/
+├── aws/     → main.tf, aws.tf, variables.tf, outputs.tf, terraform.tfvars
+├── azure/   → ...
+├── gcp/     → ...
+├── oci/     → ...
+└── scripts/install_apache.sh   (shared, referenced via ../scripts/)
+```
+
+Each folder has its own provider, variables, and — crucially — its own **state file**. Then:
+
+```bash
+cd aws && terraform init && terraform apply     # touches only AWS
+cd ../gcp && terraform init && terraform apply  # touches only GCP
+```
+
+No other clouds' credentials are needed, no targeting warnings, and destroying one cloud can't possibly affect another. The tradeoff is four separate `init`/`apply`/`destroy` cycles and four state files to manage.
+
+**Recommendation:** use Option 1 while experimenting; move to Option 3 once single-cloud deploys become routine.
 
 ---
 
