@@ -84,3 +84,55 @@ variable "gcp_machine_type" {
   type        = string
   default     = "e2-micro"
 }
+
+# ------------------------------ OCI -----------------------------------------
+
+variable "oci_tenancy_ocid" {
+  description = "OCID of your OCI tenancy (Profile menu -> Tenancy)"
+  type        = string
+}
+
+variable "oci_user_ocid" {
+  description = "OCID of your OCI user (Profile menu -> My profile)"
+  type        = string
+}
+
+variable "oci_fingerprint" {
+  description = "Fingerprint of the API signing key uploaded to your OCI user"
+  type        = string
+}
+
+variable "oci_private_key_path" {
+  description = "Path to the API signing private key (.pem) on your machine"
+  type        = string
+  default     = "~/.oci/oci_api_key.pem"
+}
+
+variable "oci_region" {
+  description = "OCI region identifier (must match or be subscribed by your tenancy)"
+  type        = string
+  default     = "us-ashburn-1"
+}
+
+variable "oci_compartment_ocid" {
+  description = "OCID of the compartment to deploy into (can be the tenancy/root OCID)"
+  type        = string
+}
+
+variable "oci_shape" {
+  description = "OCI compute shape. VM.Standard.E2.1.Micro is Always Free; VM.Standard.A1.Flex (Arm) is also Always Free up to 4 OCPUs/24GB"
+  type        = string
+  default     = "VM.Standard.E2.1.Micro"
+}
+
+variable "oci_flex_ocpus" {
+  description = "OCPUs when using a Flex shape (ignored for fixed shapes)"
+  type        = number
+  default     = 1
+}
+
+variable "oci_flex_memory_gb" {
+  description = "Memory in GB when using a Flex shape (ignored for fixed shapes)"
+  type        = number
+  default     = 6
+}

@@ -21,3 +21,12 @@ gcp_project_id   = "your-gcp-project-id"
 gcp_region       = "us-central1"
 gcp_zone         = "us-central1-a"
 gcp_machine_type = "e2-micro"
+
+# OCI
+oci_tenancy_ocid     = "ocid1.tenancy.oc1..aaaa..."
+oci_user_ocid        = "ocid1.user.oc1..aaaa..."
+oci_fingerprint      = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+oci_private_key_path = "~/.oci/oci_api_key.pem"
+oci_region           = "us-ashburn-1"
+oci_compartment_ocid = "ocid1.compartment.oc1..aaaa..." # or the tenancy OCID for root
+oci_shape            = "VM.Standard.E2.1.Micro"         # Always Free eligible

@@ -1,6 +1,6 @@
-# How-To: Deploy an Ubuntu + Apache2 Web Server to AWS, Azure, and GCP with Terraform
+# How-To: Deploy an Ubuntu + Apache2 Web Server to AWS, Azure, GCP, and OCI with Terraform
 
-A complete, step-by-step walkthrough of this project — from a blank machine and **no cloud accounts at all** to three running web servers, one on each major cloud, all managed from a single Terraform configuration and published to GitHub.
+A complete, step-by-step walkthrough of this project — from a blank machine and **no cloud accounts at all** to four running web servers, one on each major cloud, all managed from a single Terraform configuration and published to GitHub.
 
 ---
 
@@ -31,19 +31,19 @@ A complete, step-by-step walkthrough of this project — from a blank machine an
 
 ## 1. What This Project Builds
 
-The same nine-step web-server stack is created on **AWS**, **Azure**, and **GCP**:
+The same nine-step web-server stack is created on **AWS**, **Azure**, **GCP**, and **OCI** (Oracle Cloud Infrastructure):
 
-1. A VPC (virtual network) — an isolated private network in the cloud
+1. A VPC (virtual network; "VCN" on OCI) — an isolated private network in the cloud
 2. An Internet Gateway — the door between that network and the internet
 3. A custom route table — sends `0.0.0.0/0` (all traffic) out through the gateway
 4. A subnet — a slice of the VPC's IP space where the server lives
 5. A route-table association — attaches the route table to the subnet
 6. A security group / firewall — allows inbound TCP on ports **22 (SSH), 80 (HTTP), 443 (HTTPS)**
 7. A network interface with a **fixed private IP** inside the subnet
-8. An **Elastic / static public IP** attached to that interface, so the address survives reboots
+8. An **Elastic / static / reserved public IP** attached to that interface, so the address survives reboots
 9. An **Ubuntu 22.04** virtual machine that installs and enables **Apache2** automatically at first boot
 
-When `terraform apply` completes, you get three public IP addresses. Opening any of them in a browser shows an Apache welcome page served from that cloud.
+When `terraform apply` completes, you get four public IP addresses. Opening any of them in a browser shows an Apache welcome page served from that cloud.
 
 The private IPs are deliberately distinct so nothing overlaps if you ever peer the networks:
 
@@ -52,6 +52,7 @@ The private IPs are deliberately distinct so nothing overlaps if you ever peer t
 | AWS | 10.0.0.0/16 | 10.0.1.0/24 | 10.0.1.50 |
 | Azure | 10.1.0.0/16 | 10.1.1.0/24 | 10.1.1.50 |
 | GCP | 10.2.0.0/16 (logical) | 10.2.1.0/24 | 10.2.1.50 |
+| OCI | 10.3.0.0/16 | 10.3.1.0/24 | 10.3.1.50 |
 
 ---
 
@@ -63,11 +64,13 @@ multicloud-terraform/
 ├── aws.tf                       # All AWS resources (steps 1–9)
 ├── azure.tf                     # All Azure resources (steps 1–9)
 ├── gcp.tf                       # All GCP resources (steps 1–9)
+├── oci.tf                       # All OCI resources (steps 1–9)
 ├── variables.tf                 # Every input variable, with descriptions and defaults
 ├── outputs.tf                   # Public IPs and ready-made SSH commands
 ├── terraform.tfvars.example     # Template for your values (copy → terraform.tfvars)
+├── HOWTO.md                     # This guide
 ├── scripts/
-│   └── install_apache.sh        # One startup script shared by all three clouds
+│   └── install_apache.sh        # One startup script shared by all four clouds
 ├── .gitignore                   # Keeps state files, tfvars, and keys out of git
 ├── .github/
 │   └── workflows/
@@ -75,13 +78,13 @@ multicloud-terraform/
 └── README.md                    # Project overview
 ```
 
-Terraform reads **every `.tf` file in the directory** and merges them into one configuration — the split into `aws.tf` / `azure.tf` / `gcp.tf` is purely for human readability. You could concatenate them into a single `main.tf` and Terraform would behave identically.
+Terraform reads **every `.tf` file in the directory** and merges them into one configuration — the split into `aws.tf` / `azure.tf` / `gcp.tf` / `oci.tf` is purely for human readability. You could concatenate them into a single `main.tf` and Terraform would behave identically.
 
 Key design choices worth knowing:
 
-- **One shared startup script.** `scripts/install_apache.sh` is referenced by all three VMs via `file("${path.module}/scripts/install_apache.sh")`. AWS passes it as `user_data`, Azure as base64-encoded `custom_data`, GCP as `metadata_startup_script`. Change Apache config in one place and all three clouds pick it up.
+- **One shared startup script.** `scripts/install_apache.sh` is referenced by all four VMs via `file("${path.module}/scripts/install_apache.sh")`. AWS passes it as `user_data`, Azure as base64-encoded `custom_data`, GCP as `metadata_startup_script`, and OCI as base64-encoded `user_data` in instance metadata. Change Apache config in one place and all four clouds pick it up.
 - **`allowed_cidr` variable.** All firewall rules read from a single variable so you can lock ports 22/80/443 down to your own IP in one line.
-- **Version pins.** `main.tf` pins provider major versions (`aws ~> 5.0`, `azurerm ~> 3.100`, `google ~> 5.0`) so a provider upgrade can't silently break the config.
+- **Version pins.** `main.tf` pins provider major versions (`aws ~> 5.0`, `azurerm ~> 3.100`, `google ~> 5.0`, `oci ~> 5.0`) so a provider upgrade can't silently break the config.
 
 ---
 
@@ -91,23 +94,23 @@ You need, in total:
 
 - A machine with a terminal (Linux, macOS, or Windows with WSL/PowerShell)
 - An **email address** you control (ideally one per cloud provider — see Step 1)
-- A **credit or debit card** — all three clouds require one at signup, even for free tiers
+- A **credit or debit card** — all four clouds require one at signup, even for free tiers
 - A **phone number** capable of receiving SMS or voice calls (identity verification)
 - **Terraform >= 1.5** (installed in Step 2)
 - **Git** and a **GitHub account** (for Steps 10–11)
 
-Accounts, credentials, and SSH keys are all created in Steps 1–4. You do *not* have to deploy to all three clouds — see [Deploying only one cloud](#deploying-only-one-cloud) in Step 5.
+Accounts, credentials, and SSH keys are all created in Steps 1–4. You do *not* have to deploy to all four clouds — see [Deploying only some clouds](#deploying-only-some-clouds) in Step 5.
 
 ---
 
 ## 4. Step 1 — Create Your Cloud Accounts
 
-If you already have accounts on all three clouds, skim this step to confirm the post-signup setup (IAM user on AWS, subscription on Azure, project + billing + API on GCP) and move on. Otherwise, work through each provider below. Signup on each takes roughly 10–15 minutes.
+If you already have accounts on all four clouds, skim this step to confirm the post-signup setup (IAM user on AWS, subscription on Azure, project + billing + API on GCP, API signing key on OCI) and move on. Otherwise, work through each provider below. Signup on each takes roughly 10–15 minutes.
 
 > **Before you start, three universal rules:**
-> 1. **A card is required everywhere, but nothing in this project charges beyond pennies if you destroy resources when done.** All three clouds place a small temporary authorization hold ($1 or so) to verify the card; it disappears in a few days.
+> 1. **A card is required everywhere, but nothing in this project charges beyond pennies if you destroy resources when done.** All four clouds place a small temporary authorization hold ($1 or so) to verify the card; it disappears in a few days.
 > 2. **Use a strong, unique password and enable multi-factor authentication (MFA) immediately** on every account. Cloud accounts with a payment method attached are prime targets for cryptomining hijacks.
-> 3. **Never do daily work as the account owner/root identity.** Each section below creates a limited working identity for Terraform.
+> 3. **Never do daily work as the account owner/root identity.** Each section below creates or configures a limited working identity for Terraform.
 
 ### 4.1 AWS Account
 
@@ -226,7 +229,51 @@ Every GCP API is off by default per project:
 
 Go to **https://myaccount.google.com/security** → **2-Step Verification** → turn on and add an authenticator app or security key.
 
-### 4.4 Account-creation checklist
+### 4.4 OCI (Oracle Cloud) Account
+
+**A. Sign up**
+
+1. Go to **https://www.oracle.com/cloud/free** and click **Start for free**.
+2. Enter your **country**, **name**, and **email address**. Click **Verify my email** — Oracle sends a code/link; confirm it.
+3. Set your **password**.
+4. Choose a **Cloud Account Name** (also called the **tenancy** name, e.g. `yournamelab`). This is your account's namespace — lowercase letters and numbers only, and it appears in your sign-in URL. Write it down.
+5. Choose your **Home Region** — e.g. **US East (Ashburn)** = `us-ashburn-1`. ⚠️ **The home region is permanent and cannot be changed later.** Pick one close to you and note its identifier: it's the `oci_region` value in `terraform.tfvars`. Some Always Free capacity (especially Arm shapes) varies by region, so a major region like Ashburn or Frankfurt is a safe pick.
+6. Enter your **address** and complete **phone verification** (SMS code).
+7. Enter your **credit/debit card**. Oracle places a small temporary hold to verify it. Prepaid/virtual cards are frequently rejected — use a real credit or debit card.
+8. Accept the agreement and click **Start my free trial**. Provisioning the tenancy can take a few minutes up to an hour; you'll get a "Your account is ready" email with your sign-in link.
+
+The free tier is two things combined: a **$300 trial credit valid for 30 days**, plus the **Always Free** tier that never expires — including two `VM.Standard.E2.1.Micro` AMD instances *and* up to 4 OCPUs / 24 GB RAM of `VM.Standard.A1.Flex` Arm instances. This project's default shape (`VM.Standard.E2.1.Micro`) is Always Free. When the trial ends, the account continues in Always Free mode and **cannot be charged** unless you explicitly upgrade to paid. Check current terms at https://www.oracle.com/cloud/free.
+
+**B. First sign-in and MFA**
+
+1. Sign in at **https://cloud.oracle.com** — enter your **Cloud Account Name** (tenancy) first, then your email/password.
+2. Recent OCI tenancies **enforce MFA enrollment at first login** — you'll be prompted to set up Oracle Mobile Authenticator or another authenticator app. Complete it.
+
+**C. Collect the OCIDs Terraform needs**
+
+OCI identifies everything by **OCID** (Oracle Cloud ID) — long strings like `ocid1.tenancy.oc1..aaaa...`. Terraform needs two of them plus a compartment:
+
+1. **Tenancy OCID:** click the **Profile icon** (top right) → **Tenancy: \<name\>** → copy the **OCID** field. → `oci_tenancy_ocid`
+2. **User OCID:** Profile icon → **My profile** → copy the **OCID**. → `oci_user_ocid`
+3. **Compartment:** compartments are OCI's folders for resources (comparable to a GCP project). For a lab you can deploy straight into the **root compartment** — its OCID *is* the tenancy OCID. Cleaner: create one via ☰ → **Identity & Security → Compartments → Create Compartment**, name it `multicloud-lab`, then copy its OCID. → `oci_compartment_ocid`
+
+**D. Create an API signing key**
+
+Unlike the other three clouds, Terraform authenticates to OCI with an **RSA API signing key** attached to your user, not a CLI login session:
+
+1. Profile icon → **My profile** → **API keys** (left menu) → **Add API key**.
+2. Choose **Generate API key pair** → click **Download private key**. Save it as `~/.oci/oci_api_key.pem` (create the `~/.oci` folder if needed) and restrict permissions:
+   ```bash
+   mkdir -p ~/.oci
+   mv ~/Downloads/*.pem ~/.oci/oci_api_key.pem
+   chmod 600 ~/.oci/oci_api_key.pem
+   ```
+3. Click **Add**. OCI shows a **Configuration file preview** containing your `user` OCID, `tenancy` OCID, `region`, and — critically — the key's **fingerprint** (format `aa:bb:cc:...`). Copy the whole block into your notes. → the fingerprint is `oci_fingerprint`
+4. The private key file path is `oci_private_key_path` in `terraform.tfvars` (default already matches `~/.oci/oci_api_key.pem`).
+
+That's all four OCI values Terraform needs: tenancy OCID, user OCID, fingerprint, and private key path (plus region and compartment).
+
+### 4.5 Account-creation checklist
 
 Before moving to Step 2, confirm:
 
@@ -234,6 +281,7 @@ Before moving to Step 2, confirm:
 - [ ] AWS: you know which **region** you'll use (default in this project: `us-east-1`)
 - [ ] Azure: subscription visible in the portal, **Subscription ID noted**, MFA on
 - [ ] GCP: project created, **Project ID noted**, billing linked, **Compute Engine API enabled**, 2-Step Verification on
+- [ ] OCI: tenancy active, MFA enrolled, **tenancy OCID + user OCID + fingerprint noted**, private key at `~/.oci/oci_api_key.pem` with `chmod 600`, **home region noted**, compartment chosen
 - [ ] All secrets stored in a password manager, none in plain-text files or the project folder
 
 ---
@@ -268,7 +316,7 @@ terraform -version
 
 ## 6. Step 3 — Set Up Cloud Credentials
 
-Terraform authenticates to each cloud the same way that cloud's own CLI does. Configure whichever clouds you plan to deploy to, using the identities created in Step 1.
+Terraform authenticates to AWS, Azure, and GCP the same way each cloud's own CLI does; OCI uses the API signing key from Step 1 directly. Configure whichever clouds you plan to deploy to.
 
 ### 6.1 AWS
 
@@ -332,13 +380,27 @@ gcloud services enable compute.googleapis.com
 
 Your project ID (not the project *name* — the ID, e.g. `multicloud-lab-448210`) goes into `terraform.tfvars` as `gcp_project_id`.
 
-> **Note on the full apply:** because all three providers are declared in one configuration, `terraform plan`/`apply` without targets needs valid credentials for **all three** clouds. If you only want one cloud, use `-target` (Step 5) or delete the other clouds' `.tf` files and their provider/variable blocks.
+### 6.4 OCI
+
+No CLI is required — the Terraform provider authenticates directly with the API signing key from Step 1 (4.4D). The provider block in `main.tf` reads five variables you'll fill into `terraform.tfvars` in Step 5:
+
+```hcl
+oci_tenancy_ocid     # Profile → Tenancy → OCID
+oci_user_ocid        # Profile → My profile → OCID
+oci_fingerprint      # shown when you added the API key
+oci_private_key_path # e.g. ~/.oci/oci_api_key.pem
+oci_region           # your home region, e.g. us-ashburn-1
+```
+
+Optionally install the OCI CLI (`bash -c "$(curl -L https://raw.githubusercontent.com/oracle/oci-cli/master/scripts/install/install.sh)"`) and run `oci setup config` — it can generate the same key/config for you — but it's not needed for this project. To sanity-check your key setup without the CLI, `terraform plan` in Step 7 will fail fast with a clear 401 if any of the five values is wrong.
+
+> **Note on the full apply:** because all four providers are declared in one configuration, `terraform plan`/`apply` without targets needs valid credentials for **all four** clouds. If you only want some of them, use `-target` (Step 5) or delete the unused clouds' `.tf` files and their provider/variable blocks.
 
 ---
 
 ## 7. Step 4 — Create an SSH Key
 
-The Azure and GCP VMs receive your SSH *public* key at creation time (AWS uses the EC2 key pair instead). If you don't already have one at `~/.ssh/id_rsa.pub`:
+The Azure, GCP, and OCI VMs receive your SSH *public* key at creation time (AWS uses the EC2 key pair instead). If you don't already have one at `~/.ssh/id_rsa.pub`:
 
 ```bash
 ssh-keygen -t rsa -b 4096 -C "you@example.com"
@@ -351,7 +413,7 @@ Confirm the public key exists:
 cat ~/.ssh/id_rsa.pub
 ```
 
-If your key lives somewhere else (or you use ed25519 — note Azure's `azurerm_linux_virtual_machine` requires an RSA key for `admin_ssh_key`), set `ssh_public_key_path` accordingly in `terraform.tfvars`.
+If your key lives somewhere else (or you use ed25519 — note Azure's `azurerm_linux_virtual_machine` requires an RSA key for `admin_ssh_key`), set `ssh_public_key_path` accordingly in `terraform.tfvars`. This SSH key pair is separate from the OCI *API signing* key — one logs into servers, the other authenticates Terraform to Oracle's API.
 
 ---
 
@@ -387,6 +449,15 @@ gcp_project_id   = "multicloud-lab-448210"  # ← project ID, not name
 gcp_region       = "us-central1"
 gcp_zone         = "us-central1-a"
 gcp_machine_type = "e2-micro"
+
+# OCI
+oci_tenancy_ocid     = "ocid1.tenancy.oc1..aaaa..."      # ← Profile → Tenancy
+oci_user_ocid        = "ocid1.user.oc1..aaaa..."         # ← Profile → My profile
+oci_fingerprint      = "aa:bb:cc:dd:ee:ff:..."           # ← from the API key you added
+oci_private_key_path = "~/.oci/oci_api_key.pem"
+oci_region           = "us-ashburn-1"                    # ← your home region
+oci_compartment_ocid = "ocid1.compartment.oc1..aaaa..."  # ← or the tenancy OCID for root
+oci_shape            = "VM.Standard.E2.1.Micro"          # Always Free eligible
 ```
 
 To find your public IP for `allowed_cidr`:
@@ -396,9 +467,11 @@ curl -s ifconfig.me
 # e.g. 203.0.113.7  →  allowed_cidr = "203.0.113.7/32"
 ```
 
-`terraform.tfvars` is listed in `.gitignore` and will never be committed. That's intentional — it contains your subscription ID and reflects your environment.
+`terraform.tfvars` is listed in `.gitignore` and will never be committed. That's intentional — it contains your subscription ID, OCIDs, and key fingerprint and reflects your environment.
 
-### Deploying only one cloud
+> **Arm alternative on OCI:** if `VM.Standard.E2.1.Micro` has no capacity in your region (common — see Troubleshooting), switch to the Always Free Arm shape by setting `oci_shape = "VM.Standard.A1.Flex"`. The config automatically adds a `shape_config` block (1 OCPU / 6 GB by default, adjustable via `oci_flex_ocpus` / `oci_flex_memory_gb`).
+
+### Deploying only some clouds
 
 You can apply a subset with resource targeting. Terraform pulls in dependencies automatically:
 
@@ -406,9 +479,10 @@ You can apply a subset with resource targeting. Terraform pulls in dependencies 
 terraform apply -target=aws_instance.web -target=aws_eip.web        # AWS only
 terraform apply -target=azurerm_linux_virtual_machine.web           # Azure only
 terraform apply -target=google_compute_instance.web                 # GCP only
+terraform apply -target=oci_core_public_ip.web                      # OCI only (instance + reserved IP)
 ```
 
-Even with `-target`, Terraform initializes all three providers, so the other clouds' credentials must at least be *present* (they won't create anything). For a permanently single-cloud setup, delete the other clouds' `.tf` files, their provider blocks in `main.tf`, and their variables/outputs.
+Even with `-target`, Terraform initializes all four providers, so the other clouds' credentials must at least be *present* (they won't create anything). For a permanently smaller setup, delete the unused clouds' `.tf` files, their provider blocks in `main.tf`, and their variables/outputs.
 
 ---
 
@@ -420,7 +494,7 @@ From the project directory:
 terraform init
 ```
 
-This downloads the three provider plugins (AWS, AzureRM, Google) into `.terraform/` and writes a `.terraform.lock.hcl` dependency lock file. Expected output ends with:
+This downloads the four provider plugins (AWS, AzureRM, Google, OCI) into `.terraform/` and writes a `.terraform.lock.hcl` dependency lock file. Expected output ends with:
 
 ```
 Terraform has been successfully initialized!
@@ -446,8 +520,9 @@ Terraform contacts each cloud, compares desired state (your `.tf` files) against
 - **AWS:** ~9 resources (VPC, IGW, route table, subnet, association, security group, NIC, EIP, instance)
 - **Azure:** ~10 resources (resource group, VNet, route table, subnet, association, NSG, public IP, NIC, NSG association, VM)
 - **GCP:** ~5 resources (network, route, subnetwork, firewall, address, instance)
+- **OCI:** ~10 resources (VCN, IGW, route table, subnet, NSG, 4 NSG rules, instance, reserved public IP)
 
-The summary line will read something like `Plan: 24 to add, 0 to change, 0 to destroy.` If the plan shows errors, fix them now — nothing has been created yet. Optionally save the plan and apply exactly what was reviewed:
+The summary line will read something like `Plan: 34 to add, 0 to change, 0 to destroy.` If the plan shows errors, fix them now — nothing has been created yet. Optionally save the plan and apply exactly what was reviewed:
 
 ```bash
 terraform plan -out=tfplan
@@ -469,7 +544,7 @@ Do you want to perform these actions?
   Enter a value: yes
 ```
 
-Type `yes`. Provisioning takes roughly 2–5 minutes (the Azure VM is usually the slowest). On success you'll see the outputs:
+Type `yes`. Provisioning takes roughly 2–5 minutes (the Azure VM is usually the slowest; the OCI reserved IP attaches last, after the instance is up). On success you'll see the outputs:
 
 ```
 Outputs:
@@ -480,6 +555,8 @@ azure_public_ip   = "20.42.xxx.xxx"
 azure_ssh_command = "ssh azureuser@20.42.xxx.xxx"
 gcp_public_ip     = "34.66.xxx.xxx"
 gcp_ssh_command   = "ssh ubuntu@34.66.xxx.xxx"
+oci_public_ip     = "129.213.xxx.xxx"
+oci_ssh_command   = "ssh ubuntu@129.213.xxx.xxx"
 ```
 
 You can reprint these anytime with `terraform output`.
@@ -495,9 +572,10 @@ Terraform also writes `terraform.tfstate` — its record of everything it create
 Open each public IP:
 
 ```
-http://3.91.xxx.xxx
-http://20.42.xxx.xxx
-http://34.66.xxx.xxx
+http://3.91.xxx.xxx      (AWS)
+http://20.42.xxx.xxx     (Azure)
+http://34.66.xxx.xxx     (GCP)
+http://129.213.xxx.xxx   (OCI)
 ```
 
 Each should show: **"Hello from Ubuntu + Apache2 (deployed with Terraform)"** plus the hostname. If a page doesn't load immediately, wait a minute — the startup script runs on first boot and `apt install apache2` takes a moment.
@@ -513,6 +591,9 @@ ssh azureuser@20.42.xxx.xxx
 
 # GCP (uses your ~/.ssh key)
 ssh ubuntu@34.66.xxx.xxx
+
+# OCI (uses your ~/.ssh key; Ubuntu images default to the "ubuntu" user)
+ssh ubuntu@129.213.xxx.xxx
 ```
 
 Once in, confirm Apache is running and enabled:
@@ -522,7 +603,9 @@ systemctl status apache2
 # Active: active (running) ... enabled
 ```
 
-To inspect the startup script's logs if something looks off: `sudo cat /var/log/cloud-init-output.log` on AWS/Azure, or `sudo journalctl -u google-startup-scripts` on GCP.
+To inspect the startup script's logs if something looks off: `sudo cat /var/log/cloud-init-output.log` on AWS/Azure/OCI, or `sudo journalctl -u google-startup-scripts` on GCP.
+
+> **OCI note:** if Apache responds locally (`curl localhost` over SSH works) but not from your browser, the culprit is almost always Ubuntu's **on-instance iptables rules** that OCI images ship with — see Troubleshooting.
 
 ---
 
@@ -540,7 +623,7 @@ From inside the project folder (the one containing `main.tf`):
 git init
 git add .
 git status            # sanity check — see 13.3 before committing!
-git commit -m "Initial commit: multi-cloud Terraform (AWS, Azure, GCP)"
+git commit -m "Initial commit: multi-cloud Terraform (AWS, Azure, GCP, OCI)"
 git branch -M main
 git remote add origin git@github.com:YOUR_USERNAME/multicloud-terraform.git
 git push -u origin main
@@ -555,7 +638,7 @@ Before that first commit, confirm `git status` does **not** list any of:
 - `terraform.tfstate` or `terraform.tfstate.backup`
 - `terraform.tfvars` (only `terraform.tfvars.example` should appear)
 - `.terraform/` directory
-- any `.pem` or private key files
+- any `.pem` or private key files — including the **OCI API key** (keep it in `~/.oci/`, outside the repo)
 
 The `.gitignore` handles all of these, but verify — state and tfvars can contain secrets, and anything pushed to a public repo should be treated as leaked.
 
@@ -585,10 +668,10 @@ Check results under the **Actions** tab of your repo after pushing.
 The workflow contains a commented-out `plan` job that runs a real `terraform plan` on pull requests. To enable it:
 
 1. In your repo: **Settings → Secrets and variables → Actions → New repository secret**
-2. Add: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`, and `GOOGLE_CREDENTIALS` (the JSON of a GCP service-account key)
-3. Uncomment the `plan` job in `terraform.yml`, commit, push
+2. Add: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`, `GOOGLE_CREDENTIALS` (the JSON of a GCP service-account key), plus `OCI_TENANCY_OCID`, `OCI_USER_OCID`, `OCI_FINGERPRINT`, `OCI_COMPARTMENT_OCID`, and `OCI_PRIVATE_KEY` (the full PEM contents)
+3. Uncomment the `plan` job in `terraform.yml`, commit, push. For OCI, the workflow writes the `OCI_PRIVATE_KEY` secret to a file in a step and points `TF_VAR_oci_private_key_path` at it (see the comments in the workflow file).
 
-The Azure secrets correspond to the **service principal** from Step 1 (4.2E), which is how CI authenticates non-interactively. A plan job also requires shared state — see the remote-backend note in [Next Steps](#20-next-steps-and-improvements).
+The Azure secrets correspond to the **service principal** from Step 1 (4.2E). A plan job also requires shared state — see the remote-backend note in [Next Steps](#20-next-steps-and-improvements).
 
 ---
 
@@ -600,7 +683,7 @@ Cloud resources cost money while they exist (see [Cost Notes](#18-cost-notes)). 
 terraform destroy
 ```
 
-Review the destroy plan, type `yes`, and Terraform deletes everything it created in reverse dependency order — all three clouds, ~24 resources. Verify afterwards in each console (EC2 dashboard, Azure resource groups, GCP Compute Engine) that nothing lingers. To destroy a single cloud, use the same `-target` flags as in Step 5 with `terraform destroy`.
+Review the destroy plan, type `yes`, and Terraform deletes everything it created in reverse dependency order — all four clouds, ~34 resources. Verify afterwards in each console (EC2 dashboard, Azure resource groups, GCP Compute Engine, OCI Compute → Instances) that nothing lingers. To destroy a single cloud, use the same `-target` flags as in Step 5 with `terraform destroy`.
 
 ---
 
@@ -608,19 +691,19 @@ Review the destroy plan, type `yes`, and Terraform deletes everything it created
 
 The nine steps map to different resource types — and a few concepts simply don't exist on some clouds:
 
-| Step | AWS | Azure | GCP |
-|---|---|---|---|
-| 1. VPC | `aws_vpc` | `azurerm_virtual_network` | `google_compute_network` |
-| 2. Internet Gateway | `aws_internet_gateway` (explicit) | **built into every VNet** | **implicit** — referenced as `default-internet-gateway` |
-| 3. Route table | `aws_route_table` | `azurerm_route_table` | `google_compute_route` (individual routes, no table object) |
-| 4. Subnet | `aws_subnet` | `azurerm_subnet` | `google_compute_subnetwork` |
-| 5. Association | `aws_route_table_association` | `azurerm_subnet_route_table_association` | **not needed** — routes apply network-wide |
-| 6. Firewall | `aws_security_group` (attached to NIC) | `azurerm_network_security_group` (attached to NIC) | `google_compute_firewall` (matched by `target_tags = ["web"]`) |
-| 7. NIC | `aws_network_interface` (standalone) | `azurerm_network_interface` (standalone) | **inline** — `network_interface` block inside the instance |
-| 8. Elastic IP | `aws_eip` | `azurerm_public_ip` (Static, Standard SKU) | `google_compute_address` via `access_config.nat_ip` |
-| 9. Ubuntu + Apache | `aws_instance` + `user_data` | `azurerm_linux_virtual_machine` + `custom_data` | `google_compute_instance` + `metadata_startup_script` |
+| Step | AWS | Azure | GCP | OCI |
+|---|---|---|---|---|
+| 1. VPC | `aws_vpc` | `azurerm_virtual_network` | `google_compute_network` | `oci_core_vcn` |
+| 2. Internet Gateway | `aws_internet_gateway` (explicit) | **built into every VNet** | **implicit** (`default-internet-gateway`) | `oci_core_internet_gateway` (explicit) |
+| 3. Route table | `aws_route_table` | `azurerm_route_table` | `google_compute_route` (no table object) | `oci_core_route_table` |
+| 4. Subnet | `aws_subnet` | `azurerm_subnet` | `google_compute_subnetwork` | `oci_core_subnet` |
+| 5. Association | `aws_route_table_association` | `azurerm_subnet_route_table_association` | **not needed** (network-wide) | **inline** — `route_table_id` on the subnet |
+| 6. Firewall | `aws_security_group` (on NIC) | `azurerm_network_security_group` (on NIC) | `google_compute_firewall` (by tag) | `oci_core_network_security_group` + rule resources (on VNIC) |
+| 7. NIC | `aws_network_interface` (standalone) | `azurerm_network_interface` (standalone) | **inline** in the instance | **inline** — `create_vnic_details` in the instance |
+| 8. Elastic IP | `aws_eip` | `azurerm_public_ip` (Static) | `google_compute_address` | `oci_core_public_ip` (`lifetime = "RESERVED"`) |
+| 9. Ubuntu + Apache | `aws_instance` + `user_data` | `azurerm_linux_virtual_machine` + `custom_data` | `google_compute_instance` + `metadata_startup_script` | `oci_core_instance` + `user_data` metadata |
 
-Other differences to be aware of: Azure requires everything to live inside a **resource group** (`azurerm_resource_group.main`), which the other clouds have no equivalent of. AWS discovers the latest Ubuntu 22.04 AMI dynamically via a `data "aws_ami"` block filtered to Canonical's owner ID, while Azure and GCP reference named marketplace images. And on AWS the security group attaches to the NIC directly in the NIC resource, whereas Azure needs a separate association resource and GCP matches instances by network tag.
+Other differences to be aware of: Azure requires everything to live inside a **resource group**, while OCI requires everything to live inside a **compartment** — related concepts the other two clouds lack. AWS discovers the latest Ubuntu AMI dynamically via a `data "aws_ami"` block; OCI does the same with `data "oci_core_images"` filtered to Canonical Ubuntu 22.04 and the chosen shape. OCI's NSG rules are separate resources (one per port) rather than inline blocks. And OCI's reserved public IP attaches to the *private IP object* of the instance's VNIC, which requires two data-source lookups after the instance exists — that's why `oci.tf` has `oci_core_vnic_attachments` and `oci_core_private_ips` data sources. One more OCI subtlety: subnets also carry a default **security list**; traffic is allowed if *either* the security list *or* the VNIC's NSG permits it, so the project's NSG rules are sufficient on their own.
 
 ---
 
@@ -638,6 +721,20 @@ Other differences to be aware of: Azure requires everything to live inside a **r
 
 **`googleapi: Error 403 ... billing`** — the GCP project has no billing account linked. Link one in the console under Billing (see Step 1, 4.3D).
 
+**`401-NotAuthenticated` (OCI)** — one of the five auth values is wrong. The usual suspects, in order: the **fingerprint** doesn't match the uploaded key (re-check under My profile → API keys), the **private key path** is wrong or the file has a passphrase (this setup expects an unencrypted key), the **user/tenancy OCID** was copied incompletely, or `oci_region` isn't your home region.
+
+**`404-NotAuthorizedOrNotFound` (OCI)** — usually the `oci_compartment_ocid` is wrong, or your user lacks policy rights in that compartment. For a lab, use the tenancy OCID as the compartment (root) — the default admin user always has rights there.
+
+**`Out of host capacity` (OCI)** — the classic OCI free-tier error: no `VM.Standard.E2.1.Micro` (or A1.Flex) capacity in your region's availability domain right now. Options: retry later (capacity fluctuates), switch `oci_shape` between `VM.Standard.E2.1.Micro` and `VM.Standard.A1.Flex`, or upgrade to pay-as-you-go (Always Free instances get priority capacity on upgraded accounts while remaining free).
+
+**OCI: browser can't reach Apache but SSH works and `curl localhost` succeeds** — Oracle's Ubuntu images ship with restrictive **iptables rules inside the OS** (beyond the cloud firewall). Fix on the instance:
+```bash
+sudo iptables -I INPUT 5 -p tcp --dport 80 -j ACCEPT
+sudo iptables -I INPUT 6 -p tcp --dport 443 -j ACCEPT
+sudo netfilter-persistent save
+```
+(Or add those lines to `scripts/install_apache.sh` so it's handled at boot.)
+
 **`InvalidKeyPair.NotFound` (AWS)** — the `aws_key_name` in tfvars doesn't exist **in that region**. Key pairs are regional; create one in `us-east-1` (or your chosen region) and use its exact name.
 
 **AWS `VcpuLimitExceeded` or Azure quota errors on brand-new accounts** — very new accounts sometimes have low default quotas. Request an increase (AWS: Service Quotas console; Azure: Subscription → Usage + quotas) or try a different region.
@@ -646,7 +743,7 @@ Other differences to be aware of: Azure requires everything to live inside a **r
 
 **`Permission denied (publickey)` when pushing** — your SSH key isn't registered with GitHub. Add `~/.ssh/id_rsa.pub` under GitHub Settings → SSH keys, or switch the remote to HTTPS.
 
-**Apache page doesn't load but SSH works** — the startup script may still be running (`sudo tail -f /var/log/cloud-init-output.log`), or `allowed_cidr` excludes the network you're browsing from (e.g. you set your home IP but are on mobile data).
+**Apache page doesn't load but SSH works (any cloud)** — the startup script may still be running (`sudo tail -f /var/log/cloud-init-output.log`), or `allowed_cidr` excludes the network you're browsing from (e.g. you set your home IP but are on mobile data). On OCI, also see the iptables entry above.
 
 **SSH times out everywhere** — your IP changed since you set `allowed_cidr`. Re-check with `curl ifconfig.me`, update tfvars, and run `terraform apply` (it updates only the firewall rules).
 
@@ -658,27 +755,29 @@ Other differences to be aware of: Azure requires everything to live inside a **r
 
 ## 18. Cost Notes
 
-The sizes chosen are the smallest sensible options, but **none of this is guaranteed free**:
+The sizes chosen are the smallest sensible options, but **not all of this is guaranteed free**:
 
 - **AWS** `t3.micro`: free-tier eligible for new accounts (750 hrs/month for 12 months); otherwise a few dollars/month. The Elastic IP is free **only while attached to a running instance** — AWS charges for idle EIPs.
 - **Azure** `Standard_B1s`: free-tier eligible for new accounts for 12 months (and covered by the $200/30-day credit); otherwise ~$8–10/month. The Standard-SKU static public IP has a small hourly charge (~$3–4/month).
 - **GCP** `e2-micro`: Always Free in `us-central1`, `us-west1`, or `us-east1` (one instance per account), and covered by the $300/90-day trial credit anyway; otherwise ~$6–7/month. A reserved static IP is free while attached, charged while idle.
+- **OCI** `VM.Standard.E2.1.Micro`: **Always Free, permanently** (two instances per tenancy), as is `VM.Standard.A1.Flex` up to 4 OCPUs/24 GB total. One reserved public IP attached to a running instance is also within Always Free limits. OCI is the only cloud here where this whole stack stays free forever without a time limit — capacity permitting.
 
-Rule of thumb: all three combined cost well under $1/day. Still, **run `terraform destroy` when you're done experimenting** — forgotten lab resources are the classic surprise bill. Setting up billing alerts is worth five minutes: AWS **Budgets**, Azure **Cost Management → Budgets**, GCP **Billing → Budgets & alerts** — set a $5 or $10 threshold with an email alert on each.
+Rule of thumb: all four combined cost well under $1/day, and potentially $0 on fresh accounts. Still, **run `terraform destroy` when you're done experimenting** — forgotten lab resources are the classic surprise bill. Setting up billing alerts is worth five minutes: AWS **Budgets**, Azure **Cost Management → Budgets**, GCP **Billing → Budgets & alerts**, OCI **Billing & Cost Management → Budgets** — set a $5 or $10 threshold with an email alert on each.
 
 ---
 
 ## 19. Security Checklist
 
-- [ ] Root/owner accounts protected with **MFA** on all three clouds (Step 1)
+- [ ] Root/owner accounts protected with **MFA** on all four clouds (Step 1)
 - [ ] Daily work done as an **IAM user / signed-in identity**, never AWS root
-- [ ] Access keys and secrets stored in a **password manager**, never in the repo
+- [ ] Access keys, OCIDs, fingerprints, and secrets stored in a **password manager**, never in the repo
+- [ ] OCI API private key kept in `~/.oci/` with `chmod 600`, **outside** the project folder
 - [ ] `allowed_cidr` set to your IP (`x.x.x.x/32`), not `0.0.0.0/0`, for anything beyond a short-lived lab
 - [ ] `terraform.tfvars` and `*.tfstate` confirmed absent from `git status` before every commit
 - [ ] AWS `.pem` file stored outside the repo with `chmod 400` permissions
-- [ ] Cloud credentials never hard-coded in `.tf` files — always CLI auth, env vars, or CI secrets
+- [ ] Cloud credentials never hard-coded in `.tf` files — always CLI auth, env vars, tfvars, or CI secrets
 - [ ] CI secrets stored as GitHub **repository secrets**, never in the workflow file itself
-- [ ] Billing alerts configured on all three clouds
+- [ ] Billing alerts configured on all four clouds
 - [ ] Resources destroyed when the lab is finished
 
 ---
@@ -687,11 +786,11 @@ Rule of thumb: all three combined cost well under $1/day. Still, **run `terrafor
 
 Once the basics work, natural extensions of this project include:
 
-**Remote state.** Local `terraform.tfstate` doesn't work for teams or CI. Move it to an S3 bucket (with DynamoDB locking), Azure Storage, or a GCS bucket by uncommenting and configuring the `backend` block in `main.tf`, then running `terraform init -migrate-state`.
+**Remote state.** Local `terraform.tfstate` doesn't work for teams or CI. Move it to an S3 bucket (with DynamoDB locking), Azure Storage, a GCS bucket, or OCI Object Storage (which speaks the S3 protocol) by uncommenting and configuring the `backend` block in `main.tf`, then running `terraform init -migrate-state`.
 
 **Modules.** Refactor each cloud's resources into a reusable module (`modules/aws-web/`, etc.) with its own variables and outputs, so you can stamp out multiple environments (dev/staging/prod) from the same code.
 
-**HTTPS for real.** Port 443 is open, but Apache is only serving HTTP. Add a DNS record pointing at each IP and use Certbot/Let's Encrypt in the startup script — or put a cloud load balancer with a managed certificate in front.
+**HTTPS for real.** Port 443 is open, but Apache is only serving HTTP. Add a DNS record pointing at each IP and use Certbot/Let's Encrypt in the startup script — or put a cloud load balancer with a managed certificate in front (OCI's Always Free tier even includes a 10 Mbps load balancer).
 
 **Workspaces or per-environment tfvars.** `terraform workspace new staging` plus `-var-file=staging.tfvars` gives you parallel environments without copying code.
 

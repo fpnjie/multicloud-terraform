@@ -31,3 +31,13 @@ output "gcp_ssh_command" {
   description = "SSH command for the GCP server"
   value       = "ssh ubuntu@${google_compute_address.web.address}"
 }
+
+output "oci_public_ip" {
+  description = "Reserved public IP of the OCI web server"
+  value       = oci_core_public_ip.web.ip_address
+}
+
+output "oci_ssh_command" {
+  description = "SSH command for the OCI server"
+  value       = "ssh ubuntu@${oci_core_public_ip.web.ip_address}"
+}
